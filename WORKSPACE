@@ -12,181 +12,171 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-workspace(name = "io_bazel_rules_python")
+workspace(name = "rules_python")
 
-load("@bazel_tools//tools/build_defs/repo:git.bzl", "git_repository")
-load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+# Everything below this line is used only for developing rules_python. Users
+# should not copy it to their WORKSPACE.
 
-################################
-# Skydoc and its dependencies. #
-################################
-
-# Skydoc's sass dependency is not covered by skydoc_repositories(), so we have
-# to redeclare it here. Watch that the version matches when updating Skydoc's
-# version.
-
-git_repository(
-    name = "io_bazel_rules_sass",
-    # Same commit as Skydoc uses in its own WORKSPACE.
-    commit = "8ccf4f1c351928b55d5dddf3672e3667f6978d60",  # 2018-11-23
-    remote = "https://github.com/bazelbuild/rules_sass.git",
+# Necessary so that Bazel 9 recognizes this as rules_python and doesn't try
+# to load the version Bazel itself uses by default.
+# buildifier: disable=duplicated-name
+local_repository(
+    name = "rules_python",
+    path = ".",
 )
 
-load("@io_bazel_rules_sass//:package.bzl", "rules_sass_dependencies")
+load("//:internal_dev_deps.bzl", "rules_python_internal_deps")
 
-rules_sass_dependencies()
+rules_python_internal_deps()
 
-# Node is used by sass. This weird (anti-?)pattern of initializing a repo we
-# didn't directly import is taken from Skydoc's WORKSPACE.
-load("@build_bazel_rules_nodejs//:defs.bzl", "node_repositories")
+load("@rules_java//java:rules_java_deps.bzl", "rules_java_dependencies")
 
-node_repositories()
+rules_java_dependencies()
 
-load("@io_bazel_rules_sass//:defs.bzl", "sass_repositories")
+# note that the following line is what is minimally required from protobuf for the java rules
+# consider using the protobuf_deps() public API from @com_google_protobuf//:protobuf_deps.bzl
+load("@com_google_protobuf//bazel/private:proto_bazel_features.bzl", "proto_bazel_features")  # buildifier: disable=bzl-visibility
 
-sass_repositories()
+proto_bazel_features(name = "proto_bazel_features")
 
-# We implicitly depend on Skydoc importing Skylib under `@bazel_skylib`.
-# We don't redeclare it here in order to avoid repeating a definition that
-# could get out of sync with Skydoc.
+# register toolchains
+load("@rules_java//java:repositories.bzl", "rules_java_toolchains")
 
-git_repository(
-    name = "io_bazel_skydoc",
-    commit = "1cdb612e31448c2f6eb25b8aa67d406152275482",  # 2018-11-27
-    remote = "https://github.com/bazelbuild/skydoc.git",
+rules_java_toolchains()
+
+load("@com_google_protobuf//:protobuf_deps.bzl", "protobuf_deps")
+
+protobuf_deps()
+
+load("@rules_jvm_external//:repositories.bzl", "rules_jvm_external_deps")
+
+rules_jvm_external_deps()
+
+load("@rules_jvm_external//:setup.bzl", "rules_jvm_external_setup")
+
+rules_jvm_external_setup()
+
+load("@io_bazel_stardoc//:deps.bzl", "stardoc_external_deps")
+
+stardoc_external_deps()
+
+load("@stardoc_maven//:defs.bzl", stardoc_pinned_maven_install = "pinned_maven_install")
+
+stardoc_pinned_maven_install()
+
+load("//:internal_dev_setup.bzl", "rules_python_internal_setup")
+
+rules_python_internal_setup()
+
+load("@pythons_hub//:versions.bzl", "PYTHON_VERSIONS")
+load("//python:repositories.bzl", "py_repositories", "python_register_multi_toolchains")
+
+py_repositories()
+
+python_register_multi_toolchains(
+    name = "python",
+    default_version = "3.11",
+    # Integration tests verify each version, so register all of them.
+    python_versions = PYTHON_VERSIONS,
 )
 
-load("@io_bazel_skydoc//skylark:skylark.bzl", "skydoc_repositories")
+load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-skydoc_repositories()
-
-##########################################
-# Requirements for building our piptool. #
-##########################################
-
-load("//python:pip.bzl", "pip_import")
-
-pip_import(
-    name = "piptool_deps",
-    requirements = "//python:requirements.txt",
+# Used for Bazel CI
+http_archive(
+    name = "bazelci_rules",
+    sha256 = "eca21884e6f66a88c358e580fd67a6b148d30ab57b1680f62a96c00f9bc6a07e",
+    strip_prefix = "bazelci_rules-1.0.0",
+    url = "https://github.com/bazelbuild/continuous-integration/releases/download/rules-1.0.0/bazelci_rules-1.0.0.tar.gz",
 )
 
-load(
-    "@piptool_deps//:requirements.bzl",
-    _piptool_install = "pip_install",
+load("@bazelci_rules//:rbe_repo.bzl", "rbe_preconfig")
+
+# Creates a default toolchain config for RBE.
+# Use this as is if you are using the rbe_ubuntu16_04 container,
+# otherwise refer to RBE docs.
+rbe_preconfig(
+    name = "buildkite_config",
+    toolchain = "ubuntu2204",
 )
 
-_piptool_install()
-
-git_repository(
-    name = "subpar",
-    # HEAD as of 2018-12-18
-    commit = "81d33bafbad4edcb2c9e98548888fc9815c004c4",
-    remote = "https://github.com/google/subpar",
+local_repository(
+    name = "rules_python_gazelle_plugin",
+    path = "gazelle",
 )
 
-###################################
-# Test data for WHL tool testing. #
-###################################
+# The rules_python gazelle extension has some third-party go dependencies
+# which we need to fetch in order to compile it.
+load("@rules_python_gazelle_plugin//:deps.bzl", _py_gazelle_deps = "gazelle_deps")
 
-http_file(
-    name = "grpc_whl",
-    downloaded_file_path = "grpcio-1.6.0-cp27-cp27m-manylinux1_i686.whl",
-    sha256 = "c232d6d168cb582e5eba8e1c0da8d64b54b041dd5ea194895a2fe76050916561",
-    # From https://pypi.python.org/pypi/grpcio/1.6.0
-    urls = [("https://pypi.python.org/packages/c6/28/" +
-             "67651b4eabe616b27472c5518f9b2aa3f63beab8f62100b26f05ac428639/" +
-             "grpcio-1.6.0-cp27-cp27m-manylinux1_i686.whl")],
+# See: https://github.com/bazel-contrib/rules_python/blob/main/gazelle/README.md
+# This rule loads and compiles various go dependencies that running gazelle
+# for python requirements.
+_py_gazelle_deps()
+
+# This interpreter is used for various rules_python dev-time tools
+interpreter = "@python_3_11_9_host//:python"
+
+#####################
+# Install twine for our own runfiles wheel publishing.
+# Eventually we might want to install twine automatically for users too, see:
+# https://github.com/bazel-contrib/rules_python/issues/1016.
+load("@rules_python//python:pip.bzl", "pip_parse")
+
+pip_parse(
+    name = "rules_python_publish_deps",
+    python_interpreter_target = interpreter,
+    requirements_darwin = "//tools/publish:requirements_darwin.txt",
+    requirements_lock = "//tools/publish:requirements_linux.txt",
+    requirements_windows = "//tools/publish:requirements_windows.txt",
 )
 
-http_file(
-    name = "futures_3_1_1_whl",
-    downloaded_file_path = "futures-3.1.1-py2-none-any.whl",
-    sha256 = "c4884a65654a7c45435063e14ae85280eb1f111d94e542396717ba9828c4337f",
-    # From https://pypi.python.org/pypi/futures
-    urls = [("https://pypi.python.org/packages/a6/1c/" +
-             "72a18c8c7502ee1b38a604a5c5243aa8c2a64f4bba4e6631b1b8972235dd/" +
-             "futures-3.1.1-py2-none-any.whl")],
+load("@rules_python_publish_deps//:requirements.bzl", "install_deps")
+
+install_deps()
+
+pip_parse(
+    name = "pypiserver",
+    python_interpreter_target = interpreter,
+    requirements_lock = "//examples/wheel:requirements_server.txt",
 )
 
-http_file(
-    name = "futures_2_2_0_whl",
-    downloaded_file_path = "futures-2.2.0-py2.py3-none-any.whl",
-    sha256 = "9fd22b354a4c4755ad8c7d161d93f5026aca4cfe999bd2e53168f14765c02cd6",
-    # From https://pypi.python.org/pypi/futures/2.2.0
-    urls = [("https://pypi.python.org/packages/d7/1d/" +
-             "68874943aa37cf1c483fc61def813188473596043158faa6511c04a038b4/" +
-             "futures-2.2.0-py2.py3-none-any.whl")],
+load("@pypiserver//:requirements.bzl", install_pypiserver = "install_deps")
+
+install_pypiserver()
+
+#####################
+# Install sphinx for doc generation.
+
+pip_parse(
+    name = "dev_pip",
+    python_interpreter_target = interpreter,
+    requirements_lock = "//docs:requirements.txt",
 )
 
-http_file(
-    name = "mock_whl",
-    downloaded_file_path = "mock-2.0.0-py2.py3-none-any.whl",
-    sha256 = "5ce3c71c5545b472da17b72268978914d0252980348636840bd34a00b5cc96c1",
-    # From https://pypi.python.org/pypi/mock
-    urls = [("https://pypi.python.org/packages/e6/35/" +
-             "f187bdf23be87092bd0f1200d43d23076cee4d0dec109f195173fd3ebc79/" +
-             "mock-2.0.0-py2.py3-none-any.whl")],
+load("@dev_pip//:requirements.bzl", docs_install_deps = "install_deps")
+
+docs_install_deps()
+
+#####################
+# Pypi repos for //tests/multi_pypi
+
+pip_parse(
+    name = "pypi_alpha",
+    python_interpreter_target = interpreter,
+    requirements_lock = "//tests/multi_pypi/alpha:requirements.txt",
 )
 
-http_file(
-    name = "google_cloud_language_whl",
-    downloaded_file_path = "google_cloud_language-0.29.0-py2.py3-none-any.whl",
-    sha256 = "a2dd34f0a0ebf5705dcbe34bd41199b1d0a55c4597d38ed045bd183361a561e9",
-    # From https://pypi.python.org/pypi/google-cloud-language
-    urls = [("https://pypi.python.org/packages/6e/86/" +
-             "cae57e4802e72d9e626ee5828ed5a646cf4016b473a4a022f1038dba3460/" +
-             "google_cloud_language-0.29.0-py2.py3-none-any.whl")],
+load("@pypi_alpha//:requirements.bzl", pypi_alpha_install_deps = "install_deps")
+
+pypi_alpha_install_deps()
+
+pip_parse(
+    name = "pypi_beta",
+    python_interpreter_target = interpreter,
+    requirements_lock = "//tests/multi_pypi/beta:requirements.txt",
 )
 
-#########################
-# Imports for examples. #
-#########################
+load("@pypi_beta//:requirements.bzl", pypi_beta_install_deps = "install_deps")
 
-pip_import(
-    name = "examples_helloworld",
-    requirements = "//examples/helloworld:requirements.txt",
-)
-
-load(
-    "@examples_helloworld//:requirements.bzl",
-    _helloworld_install = "pip_install",
-)
-
-_helloworld_install()
-
-pip_import(
-    name = "examples_version",
-    requirements = "//examples/version:requirements.txt",
-)
-
-load(
-    "@examples_version//:requirements.bzl",
-    _version_install = "pip_install",
-)
-
-_version_install()
-
-pip_import(
-    name = "examples_boto",
-    requirements = "//examples/boto:requirements.txt",
-)
-
-load(
-    "@examples_boto//:requirements.bzl",
-    _boto_install = "pip_install",
-)
-
-_boto_install()
-
-pip_import(
-    name = "examples_extras",
-    requirements = "//examples/extras:requirements.txt",
-)
-
-load(
-    "@examples_extras//:requirements.bzl",
-    _extras_install = "pip_install",
-)
-
-_extras_install()
+pypi_beta_install_deps()
